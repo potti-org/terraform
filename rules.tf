@@ -103,6 +103,19 @@ resource "openstack_networking_secgroup_rule_v2" "https_allow_in" {
   security_group_id = openstack_networking_secgroup_v2.web_access_secgroup.id
 }
 
+# PROXY protocol TLS port, reached only by the load balancer
+resource "openstack_networking_secgroup_rule_v2" "lb_proxy_protocol_allow_in" {
+  region            = keys(var.regions)[0]
+  direction         = "ingress"
+  ethertype         = "IPv4"
+  protocol          = "tcp"
+  port_range_min    = local.lb_proxy_port
+  port_range_max    = local.lb_proxy_port
+  remote_ip_prefix  = var.private_network_potti_par.cidr
+  description       = "lb-proxy-protocol-8443"
+  security_group_id = openstack_networking_secgroup_v2.web_access_secgroup.id
+}
+
 # IoT Sensor port 49984 - allow from private network (load balancer)
 resource "openstack_networking_secgroup_rule_v2" "iot_allow_in" {
   region            = keys(var.regions)[0]

@@ -48,6 +48,30 @@ variable "cloudflare_api_token" {
   sensitive   = true
 }
 
+variable "cloudflare_account_id" {
+  description = "Cloudflare account ID, required once cloudflare_lb_hostnames is not empty (load balancer pools and monitor are account resources)"
+  type        = string
+  default     = null
+}
+
+variable "cloudflare_zone_hardening" {
+  description = "Manage the potti.co zone settings (SSL Full strict, no email obfuscation, no Rocket Loader, no pseudo IPv4)"
+  type        = bool
+  default     = false
+}
+
+variable "cloudflare_lb_hostnames" {
+  description = "Hostnames served through Cloudflare's proxy and load balancer (OVH LB first, app servers directly as fallback). Empty the list as break-glass when Cloudflare is down"
+  type        = list(string)
+  default     = []
+}
+
+variable "cloudflare_proxy_subdomains" {
+  description = "Proxy the *.potti.co wildcard (storefront subdomains) through Cloudflare, without load balancer failover"
+  type        = bool
+  default     = false
+}
+
 #
 # SSH Keys
 #

@@ -75,7 +75,7 @@ resource "openstack_lb_member_v2" "potti_loadbalancer_https_member" {
   region        = local.primary_region
   name          = "potti_loadbalancer_https_member_${each.value.name}"
   address       = each.value.ip_address
-  protocol_port = 443
+  protocol_port = local.lb_proxy_port
   monitor_port  = local.health_check_port
   pool_id       = openstack_lb_pool_v2.potti_loadbalancer_https_pool.id
   depends_on    = [openstack_lb_pool_v2.potti_loadbalancer_https_pool]

@@ -10,17 +10,26 @@
 #   - PHP2Shell indicator: oversized / malformed PHPSESSID cookie -> 400 (safe for any PHP app)
 #   - a daily cron refreshing the lists (/usr/local/sbin/potti-blocklist-update)
 #
-# Client IP: rules use $remote_addr AFTER each site's realip setup. Behind the Potti LB the
-# site already sets `real_ip_header proxy_protocol`; on direct servers $remote_addr is the
-# client. Cloudflare edge ranges are exempted from rate limits (they aggregate many users)
-# until the site trusts CF-Connecting-IP.
+# Client IP: rules use $potti_client_ip. It is $remote_addr AFTER each site's realip setup
+# (behind the Potti LB the site sets `real_ip_header proxy_protocol`; on direct servers
+# $remote_addr is the client), except when that address is a Cloudflare edge: then it is the
+# CF-Connecting-IP header. The header is only trusted from Cloudflare's published ranges, so
+# a client reaching the LB or a server directly cannot spoof it. The access log keeps the edge
+# in "ip" and the visitor in "client_ip".
 #
-# Safe to run several times. Rate limits start in DRY RUN (logged in each site's error log as
+# Safe to run several times; a rerun keeps the current mode. Rate limits start in DRY RUN (logged in each site's error log as
 # "limiting requests, dry run"); set RATE_LIMIT_ENFORCE=1 and rerun once the logs look clean.
 #
 set -euo pipefail
 
-RATE_LIMIT_ENFORCE="${RATE_LIMIT_ENFORCE:-0}"
+# A rerun keeps the mode already installed (enforced stays enforced) unless overridden.
+if [[ -z "${RATE_LIMIT_ENFORCE:-}" ]]; then
+  if grep -qs 'limit_req_dry_run off' /etc/nginx/forge-conf/*/server/potti-protection.conf; then
+    RATE_LIMIT_ENFORCE=1
+  else
+    RATE_LIMIT_ENFORCE=0
+  fi
+fi
 
 ETC=/etc/nginx/potti
 UPDATER=/usr/local/sbin/potti-blocklist-update
@@ -40,7 +49,7 @@ EOF
 # ---------------------------------------------------------------- updater
 cat > "$UPDATER" <<'PY'
 #!/usr/bin/env python3
-"""Refresh /etc/nginx/potti/{blocklist,allow,ratelimit-exempt}.conf, then reload nginx.
+"""Refresh /etc/nginx/potti/{blocklist,allow,ratelimit-exempt,cloudflare}.conf, then reload nginx.
 
 Keeps the previous lists when a feed fails or the result looks wrong.
 """
@@ -162,6 +171,7 @@ def main():
     extra_path = os.path.join(ETC, "allow-extra.conf")
     if os.path.exists(extra_path):
         allow += parse(open(extra_path).read())
+    cloudflare = []
     cache_dir = os.path.join(ETC, "allow-cache")
     os.makedirs(cache_dir, exist_ok=True)
     for name, url in ALLOW_FEEDS.items():
@@ -177,6 +187,8 @@ def main():
             nets = parse(open(cache).read()) if os.path.exists(cache) else []
             print(f"allow {name}: FAILED ({exc}), using cached copy ({len(nets)})", file=sys.stderr)
         allow += nets
+        if name.startswith("cloudflare_"):
+            cloudflare += nets
 
     # A parsing mistake must never allow half the internet: drop anything wider than /8 (v4) or /16 (v6).
     keep = [n for n in allow if n.prefixlen >= (8 if n.version == 4 else 16) and not n.is_unspecified]
@@ -191,6 +203,10 @@ def main():
         "blocklist.conf": [f"{n} 1;" for n in blocked],
         "allow.conf": [f"{n} 0;" for n in collapse(keep)],
         "ratelimit-exempt.conf": [f"{n} 1;" for n in collapse(keep)],
+        # Edges whose CF-Connecting-IP header is trusted. Same width guard as the allowlist.
+        "cloudflare.conf": ["# Cloudflare edges, CF-Connecting-IP trusted"]
+        + [f"{n} 1;" for n in collapse(cloudflare)
+           if n.prefixlen >= (8 if n.version == 4 else 16) and not n.is_unspecified],
     }
     staged = {name: write(os.path.join(ETC, name), lines) for name, lines in files.items()}
     backups = {}
@@ -221,20 +237,32 @@ chmod 755 "$UPDATER"
 [[ -f "$ETC/blocklist.conf" ]] || echo "# filled by $UPDATER" > "$ETC/blocklist.conf"
 [[ -f "$ETC/allow.conf" ]] || printf '10.0.0.0/8 0;\n127.0.0.0/8 0;\n' > "$ETC/allow.conf"
 [[ -f "$ETC/ratelimit-exempt.conf" ]] || printf '10.0.0.0/8 1;\n127.0.0.0/8 1;\n' > "$ETC/ratelimit-exempt.conf"
+[[ -f "$ETC/cloudflare.conf" ]] || echo "# filled by $UPDATER" > "$ETC/cloudflare.conf"
 
 cat > "$HTTP_CONF" <<'EOF'
 # Managed by Forge recipe "nginx-protection" - do not edit by hand.
 # Evaluated lazily, i.e. after each site's realip (PROXY protocol behind the LB).
 
+# Visitor address: CF-Connecting-IP when the connection comes from a Cloudflare edge,
+# $remote_addr otherwise (or when a Cloudflare request lacks the header).
+geo $potti_from_cloudflare {
+    default 0;
+    include /etc/nginx/potti/cloudflare.conf;
+}
+map "$potti_from_cloudflare:$http_cf_connecting_ip" $potti_client_ip {
+    default $remote_addr;
+    "~^1:(?<potti_cf_ip>[0-9A-Fa-f:.]+)$" $potti_cf_ip;
+}
+
 # Reputation blocklist, refreshed daily. allow.conf comes last so it always wins.
-geo $potti_blocked {
+geo $potti_client_ip $potti_blocked {
     default 0;
     include /etc/nginx/potti/blocklist.conf;
     include /etc/nginx/potti/allow.conf;
 }
 
 # No rate limit for internal traffic, Cloudflare edges, Stripe webhooks and allow-extra.
-geo $potti_rl_exempt_ip {
+geo $potti_client_ip $potti_rl_exempt_ip {
     default 0;
     include /etc/nginx/potti/ratelimit-exempt.conf;
 }
@@ -249,7 +277,7 @@ map $uri $potti_is_static {
     "~*\.(css|js|mjs|map|png|jpe?g|gif|svg|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|pdf)$" 1;
 }
 map "$potti_rl_exempt_ip$potti_rl_exempt_path" $potti_rl_key {
-    default $binary_remote_addr;
+    default $potti_client_ip;
     "~1" "";
 }
 map "$potti_is_static" $potti_dynamic_key {
@@ -328,6 +356,12 @@ if [[ -f "$LOGGING_CONF" ]] && ! grep -q '"bad_phpsessid"' "$LOGGING_CONF"; then
     && cat "$FIELDS.conf" > "$LOGGING_CONF"
   rm -f "$FIELDS" "$FIELDS.conf"
   echo "LDP tracking fields added to $LOGGING_CONF"
+fi
+# "ip" stays the TCP peer (a Cloudflare edge for proxied traffic); "client_ip" is the visitor.
+if [[ -f "$LOGGING_CONF" ]] && ! grep -q '"client_ip"' "$LOGGING_CONF"; then
+  [[ -f "$BACKUP/potti-logging.conf" ]] || cp -a "$LOGGING_CONF" "$BACKUP/"
+  sed -i "/\"ip\":/a\\    '\"client_ip\":\"\$potti_client_ip\",'" "$LOGGING_CONF"
+  echo "client_ip field added to $LOGGING_CONF"
 fi
 
 # ---------------------------------------------------------------- apply
