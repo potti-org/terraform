@@ -66,11 +66,6 @@ variable "cloudflare_lb_hostnames" {
   default     = []
 }
 
-variable "cloudflare_proxy_subdomains" {
-  description = "Proxy the *.potti.co wildcard (storefront subdomains) through Cloudflare, without load balancer failover"
-  type        = bool
-  default     = false
-}
 
 #
 # SSH Keys

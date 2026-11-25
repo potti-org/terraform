@@ -27,7 +27,7 @@ resource "openstack_lb_listener_v2" "potti_loadbalancer_http_listener" {
   depends_on      = [openstack_lb_loadbalancer_v2.potti_loadbalancer]
 
   insert_headers = {
-    X-Forwarded-For = "true"
+    X-Forwarded-For   = "true"
     X-Forwarded-Proto = "true"
   }
 }

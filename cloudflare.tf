@@ -5,8 +5,10 @@
 # see the LB fail, it sends visitors straight to the app servers (plain TLS on 443,
 # reachable only from Cloudflare). The LB keeps the IoT TCP listener either way.
 #
-# Hostnames move behind Cloudflare one by one through cloudflare_lb_hostnames (pilot
-# first, potti.co last). Break-glass when Cloudflare's proxy itself is down: empty the
+# Hostnames move behind Cloudflare through cloudflare_lb_hostnames. "*.potti.co" covers every
+# subdomain without its own record (staff, app, client, storefront subdomains); explicit
+# records such as edge, ingress (IoT) and lb (storefront custom domains) take precedence and
+# stay DNS-only. Break-glass when Cloudflare's proxy itself is down: empty the
 # list. Each hostname falls back to its DNS-only record on the OVH LB (dns.tf), and the
 # TLS certificates stay on the Forge servers, so that works.
 #

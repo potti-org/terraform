@@ -28,11 +28,10 @@ cloudflare_api_token = "your-cloudflare-api-token"
 # Load Balancers Edit; on the account: Load Balancing: Monitors and Pools Edit.
 cloudflare_account_id = "your-cloudflare-account-id"
 
-# Cloudflare in front of potti.co (cloudflare.tf). Hostnames move one by one; empty the
-# list as break-glass when Cloudflare's proxy is down.
-cloudflare_zone_hardening   = true
-cloudflare_lb_hostnames     = ["staff.potti.co"]
-cloudflare_proxy_subdomains = false
+# Cloudflare in front of potti.co (cloudflare.tf). Empty the list as break-glass when
+# Cloudflare's proxy is down.
+cloudflare_zone_hardening = true
+cloudflare_lb_hostnames   = ["potti.co", "*.potti.co"]
 
 #
 # SSH Keys
