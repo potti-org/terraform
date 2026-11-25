@@ -133,14 +133,15 @@ resource "cloudflare_load_balancer" "potti" {
 }
 
 # Machine traffic must never meet a challenge it cannot solve: payment and mail webhooks,
-# OAuth and MCP clients (Claude, ChatGPT), well-known discovery files. Bot Fight Mode cannot
-# be skipped on this plan and stays off in the dashboard.
+# OAuth and MCP clients (Claude, ChatGPT), well-known discovery files. Only the challenge
+# products are skipped; the managed rules still block known exploits on these paths. Bot
+# Fight Mode cannot be skipped on this plan and stays off in the dashboard.
 resource "cloudflare_ruleset" "machine_traffic" {
   count = local.cloudflare_lb_enabled ? 1 : 0
 
   zone_id     = local.cloudflare_zone_id
   name        = "potti machine traffic"
-  description = "Skip browser checks and managed rules for webhooks, OAuth and MCP"
+  description = "Skip browser challenges for webhooks, OAuth and MCP"
   kind        = "zone"
   phase       = "http_request_firewall_custom"
   rules = [{
@@ -158,9 +159,7 @@ resource "cloudflare_ruleset" "machine_traffic" {
       ))
     EXPR
     action_parameters = {
-      ruleset  = "current"
-      phases   = ["http_ratelimit", "http_request_firewall_managed"]
-      products = ["bic", "securityLevel", "uaBlock", "zoneLockdown"]
+      products = ["bic", "securityLevel"]
     }
     logging = { enabled = true }
   }]
