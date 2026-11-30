@@ -227,6 +227,7 @@ def build(hours: int) -> dict:
 
     report["server_errors"] = section("server_errors", server_errors, errors)
 
+    # nginx_ip is the TCP peer, a Cloudflare edge for proxied traffic: group by the visitor.
     def protection():
         blocked = f"{ACCESS} AND nginx_blocklisted:1"
         limited = f"{ACCESS} AND _exists_:nginx_rate_limit AND NOT nginx_rate_limit:PASSED"
@@ -235,24 +236,24 @@ def build(hours: int) -> dict:
         return {
             "blocklist_444": {
                 "count": both(c("app", blocked), cur, prev),
-                "top_ips": pivot("app", blocked, cur, ["nginx_ip"], 10),
+                "top_ips": pivot("app", blocked, cur, ["nginx_client_ip"], 10),
                 "top_countries": pivot("app", blocked, cur, ["nginx_ip_country_code"], 10),
                 "top_paths": pivot("app", blocked, cur, ["nginx_path"], 10),
             },
             "rate_limit_dry_run": {
                 "by_status": pivot("app", f"{ACCESS} AND _exists_:nginx_rate_limit", cur, ["nginx_rate_limit"], 10),
                 "would_be_limited": both(c("app", limited), cur, prev),
-                "top_ips": pivot("app", limited, cur, ["nginx_ip", "nginx_ip_country_code"], 15),
+                "top_ips": pivot("app", limited, cur, ["nginx_client_ip", "nginx_ip_country_code"], 15),
                 "top_paths": pivot("app", limited, cur, ["nginx_path"], 10),
                 "top_user_agents": pivot("app", limited, cur, ["nginx_user_agent"], 5),
             },
             "bad_phpsessid_400": {
                 "count": both(c("app", bad_sess), cur, prev),
-                "top_ips": pivot("app", bad_sess, cur, ["nginx_ip", "nginx_ip_country_code"], 10),
+                "top_ips": pivot("app", bad_sess, cur, ["nginx_client_ip", "nginx_ip_country_code"], 10),
             },
             "php2shell_multipart_block": {
                 "count": both(c("app", php2shell), cur, prev),
-                "top_ips": pivot("app", php2shell, cur, ["nginx_ip", "nginx_ip_country_code"], 10),
+                "top_ips": pivot("app", php2shell, cur, ["nginx_client_ip", "nginx_ip_country_code"], 10),
                 "legacy_log_lines": both(c("app", PHP2SHELL_LOG), cur, prev),
                 "legacy_log_samples": [m.get("message", "")[:220] for m in
                                        messages("app", PHP2SHELL_LOG, cur, "message", 10)],
@@ -263,9 +264,9 @@ def build(hours: int) -> dict:
                                messages("app", BLOCKLIST_LOG, cur, "message,source", 6)],
             },
             "client_errors_4xx_top_ips": pivot(
-                "app", f"{ACCESS} AND nginx_status_int:[400 TO 443]", cur, ["nginx_ip", "nginx_ip_country_code"], 10),
+                "app", f"{ACCESS} AND nginx_status_int:[400 TO 443]", cur, ["nginx_client_ip", "nginx_ip_country_code"], 10),
             "probe_404_top_paths": pivot("app", f"{ACCESS} AND nginx_status_int:404", cur, ["nginx_path"], 15),
-            "top_ips_all_traffic": pivot("app", ACCESS, cur, ["nginx_ip", "nginx_ip_country_code"], 10),
+            "top_ips_all_traffic": pivot("app", ACCESS, cur, ["nginx_client_ip", "nginx_ip_country_code"], 10),
             "top_countries_all_traffic": pivot("app", ACCESS, cur, ["nginx_ip_country_code"], 10),
         }
 
