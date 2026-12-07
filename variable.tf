@@ -66,6 +66,12 @@ variable "cloudflare_performance" {
   default     = false
 }
 
+variable "cloudflare_waf_managed" {
+  description = "Deploy the Cloudflare Managed Ruleset (WAF) on the zone"
+  type        = bool
+  default     = false
+}
+
 variable "cloudflare_media_cdn_enabled" {
   description = "Serve the OVH object storage through media.potti.co (proxied record + snippet)"
   type        = bool
