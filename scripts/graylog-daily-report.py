@@ -39,6 +39,10 @@ STREAMS = {
 }
 
 ACCESS = "fields_log_type:nginx_access"
+# The support agent long-polls this endpoint (~4 s per request, ~30% of traffic): it would
+# swamp every latency percentile, so latency and 5xx figures exclude it and report it apart.
+LONG_POLL = 'nginx_path:"/api/support-agent/v1/jobs/claim"'
+ACCESS_NO_POLL = f"{ACCESS} AND NOT {LONG_POLL}"
 FPM_LOG = 'log_file_path:"/var/log/php8.4-fpm.log"'
 SLOW_LOG = 'log_file_path:"/var/log/php8.4-fpm-slow.log"'
 NGINX_ERR = 'log_file_path:"/var/log/nginx/potti.co-error.log"'
@@ -195,29 +199,42 @@ def build(hours: int) -> dict:
     }
 
     report["stream_volume"] = section("stream_volume", lambda: {
-        s: both(c(s, "*"), cur, prev) for s in STREAMS
+        **{s: both(c(s, "*"), cur, prev) for s in STREAMS},
+        "app_without_long_poll": both(c("app", f"NOT ({ACCESS} AND {LONG_POLL})"), cur, prev),
     }, errors)
 
     def traffic():
-        overall = pivot("app", ACCESS, cur, percentiles=(50, 95, 99), latency_field="nginx_request_time_num")
-        prev_overall = pivot("app", ACCESS, prev, percentiles=(95,), latency_field="nginx_request_time_num")
-        paths = pivot("app", ACCESS, cur, ["nginx_path"], 40, (95,), "nginx_request_time_num")
+        lat = "nginx_request_time_num"
+        overall = pivot("app", ACCESS_NO_POLL, cur, percentiles=(50, 95, 99), latency_field=lat)
+        prev_overall = pivot("app", ACCESS_NO_POLL, prev, percentiles=(95,), latency_field=lat)
+        paths = pivot("app", ACCESS_NO_POLL, cur, ["nginx_path"], 40, (95,), lat)
+        poll = f"{ACCESS} AND {LONG_POLL}"
+        poll_overall = pivot("app", poll, cur, percentiles=(95,), latency_field=lat)
         return {
+            "latency_excludes": "/api/support-agent/v1/jobs/claim (long poll, see long_poll)",
             "overall": overall[0] if overall else {},
             "overall_previous_24h": prev_overall[0] if prev_overall else {},
             "by_status": pivot("app", ACCESS, cur, ["nginx_status_int"], 15),
-            "by_server": pivot("app", ACCESS, cur, ["source"], 5, (95,), "nginx_request_time_num"),
+            "by_server": pivot("app", ACCESS_NO_POLL, cur, ["source"], 5, (95,), lat),
             "by_host": pivot("app", ACCESS, cur, ["nginx_host"], 10),
             "slowest_paths_p95": sorted(
                 [r for r in paths if r.get("count", 0) >= 20], key=lambda r: r.get("p95") or 0, reverse=True)[:10],
-            "requests_over_5s": both(c("app", f"{ACCESS} AND nginx_request_time_num:>5"), cur, prev),
-            "top_paths_over_5s": pivot("app", f"{ACCESS} AND nginx_request_time_num:>5", cur, ["nginx_path"], 10),
+            "requests_over_5s": both(c("app", f"{ACCESS_NO_POLL} AND {lat}:>5"), cur, prev),
+            "top_paths_over_5s": pivot("app", f"{ACCESS_NO_POLL} AND {lat}:>5", cur, ["nginx_path"], 10),
+            "long_poll": {
+                "requests": both(c("app", poll), cur, prev),
+                "latency": poll_overall[0] if poll_overall else {},
+                "by_status": pivot("app", poll, cur, ["nginx_status_int"], 10),
+                "count_5xx": both(c("app", f"{poll} AND nginx_status_int:>=500"), cur, prev),
+                "5xx_by_server": pivot("app", f"{poll} AND nginx_status_int:>=500", cur, ["source", "nginx_status_int"], 5),
+                "top_ips": pivot("app", poll, cur, ["nginx_client_ip", "nginx_ip_country_code"], 5),
+            },
         }
 
     report["traffic"] = section("traffic", traffic, errors)
 
     def server_errors():
-        q = f"{ACCESS} AND nginx_status_int:>=500 AND NOT nginx_status_int:444"
+        q = f"{ACCESS_NO_POLL} AND nginx_status_int:>=500 AND NOT nginx_status_int:444"
         return {
             "count_5xx": both(c("app", q), cur, prev),
             "by_status": pivot("app", q, cur, ["nginx_status_int"], 10),
@@ -263,6 +280,18 @@ def build(hours: int) -> dict:
                 "last_lines": [m.get("message", "")[:220] for m in
                                messages("app", BLOCKLIST_LOG, cur, "message,source", 6)],
             },
+            "forbidden_403": {
+                "count": both(c("app", f"{ACCESS} AND nginx_status_int:403"), cur, prev),
+                "top_ips": pivot("app", f"{ACCESS} AND nginx_status_int:403", cur,
+                                 ["nginx_client_ip", "nginx_ip_country_code"], 10),
+                "top_paths": pivot("app", f"{ACCESS} AND nginx_status_int:403", cur, ["nginx_path"], 10),
+                "top_user_agents": pivot("app", f"{ACCESS} AND nginx_status_int:403", cur, ["nginx_user_agent"], 8),
+                "top_hosts": pivot("app", f"{ACCESS} AND nginx_status_int:403", cur, ["nginx_host"], 5),
+            },
+            "client_errors_4xx_top_ips_with_agent": pivot(
+                "app", f"{ACCESS} AND nginx_status_int:[400 TO 443]", cur,
+                ["nginx_client_ip", "nginx_user_agent", "nginx_path"], 15),
+            "livewire_update_404": both(c("app", f'{ACCESS} AND nginx_status_int:404 AND nginx_path:"/livewire/update"'), cur, prev),
             "client_errors_4xx_top_ips": pivot(
                 "app", f"{ACCESS} AND nginx_status_int:[400 TO 443]", cur, ["nginx_client_ip", "nginx_ip_country_code"], 10),
             "probe_404_top_paths": pivot("app", f"{ACCESS} AND nginx_status_int:404", cur, ["nginx_path"], 15),
