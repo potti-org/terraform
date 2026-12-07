@@ -53,7 +53,8 @@ export default {
       body: isRead ? null : request.body,
       redirect: "manual",
       cf: cacheable
-        ? { cacheEverything: true, cacheTtl: Math.min(remaining, MAX_EDGE_SECONDS) }
+        // Only successful answers are kept: a storage error must not stick to the link.
+        ? { cacheEverything: true, cacheTtlByStatus: { "200-299": Math.min(remaining, MAX_EDGE_SECONDS), "300-599": -1 } }
         : { cacheTtlByStatus: { "100-599": -1 } },
     });
   },
