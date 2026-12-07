@@ -12,6 +12,20 @@
 // without a valid signed URL.
 
 const ORIGIN_HOST = "${origin_host}";
+const MAX_EDGE_SECONDS = 86400;
+
+// Seconds left on a SigV4 query signature (X-Amz-Date + X-Amz-Expires), or
+// null when the URL carries none.
+function signatureSecondsLeft(params) {
+  const date = params.get("X-Amz-Date");
+  const expires = Number(params.get("X-Amz-Expires"));
+  const parts = date ? /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(date) : null;
+  if (!parts || !Number.isFinite(expires)) {
+    return null;
+  }
+  const signedAt = Date.UTC(+parts[1], +parts[2] - 1, +parts[3], +parts[4], +parts[5], +parts[6]);
+  return Math.floor((signedAt + expires * 1000 - Date.now()) / 1000);
+}
 
 export default {
   async fetch(request) {
@@ -23,8 +37,15 @@ export default {
     headers.delete("cookie");
     headers.delete("authorization");
 
+    // A cached copy must die with its signature: refuse an expired link
+    // before the cache is consulted, and never keep a file past expiry.
+    const remaining = signatureSecondsLeft(url.searchParams);
+    if (remaining !== null && remaining <= 0) {
+      return new Response("Link expired", { status: 403 });
+    }
+
     const isRead = request.method === "GET" || request.method === "HEAD";
-    const cacheable = isRead && url.searchParams.has("response-cache-control");
+    const cacheable = isRead && remaining !== null && url.searchParams.has("response-cache-control");
 
     return fetch(url.toString(), {
       method: request.method,
@@ -32,7 +53,7 @@ export default {
       body: isRead ? null : request.body,
       redirect: "manual",
       cf: cacheable
-        ? { cacheEverything: true }
+        ? { cacheEverything: true, cacheTtl: Math.min(remaining, MAX_EDGE_SECONDS) }
         : { cacheTtlByStatus: { "100-599": -1 } },
     });
   },
