@@ -145,7 +145,7 @@ resource "cloudflare_ruleset" "machine_traffic" {
   kind        = "zone"
   phase       = "http_request_firewall_custom"
   rules = [{
-    description = "Webhooks, OAuth, MCP, well-known"
+    description = "Webhooks, OAuth, MCP, well-known, support agent wake"
     enabled     = true
     action      = "skip"
     expression  = <<-EXPR
@@ -157,6 +157,7 @@ resource "cloudflare_ruleset" "machine_traffic" {
         or starts_with(http.request.uri.path, "/oauth/")
         or starts_with(http.request.uri.path, "/.well-known/")
       ))
+      or (http.host eq "support-agent.potti.co" and http.request.uri.path eq "/wake")
     EXPR
     action_parameters = {
       products = ["bic", "securityLevel"]

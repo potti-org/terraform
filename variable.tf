@@ -90,6 +90,12 @@ variable "cloudflare_lb_hostnames" {
   default     = []
 }
 
+variable "support_agent_wake_enabled" {
+  description = "Cloudflare Tunnel + Access through which Potti wakes the local support agent (cloudflare-support-agent.tf). Needs a Zero Trust organisation on the account"
+  type        = bool
+  default     = false
+}
+
 
 #
 # SSH Keys
