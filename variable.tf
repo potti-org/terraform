@@ -60,6 +60,24 @@ variable "cloudflare_zone_hardening" {
   default     = false
 }
 
+variable "cloudflare_performance" {
+  description = "Manage the Pro plan speed settings (Polish, WebP, HTTP/3, 0-RTT, Early Hints, Tiered Cache, build asset cache rule)"
+  type        = bool
+  default     = false
+}
+
+variable "cloudflare_media_cdn_enabled" {
+  description = "Serve the OVH object storage through media.potti.co (proxied record + snippet)"
+  type        = bool
+  default     = false
+}
+
+variable "media_cdn_origin_host" {
+  description = "Host the app presigns S3 URLs for: <bucket>.s3.<region>.io.cloud.ovh.net (virtual-hosted) or s3.<region>.io.cloud.ovh.net (path-style)"
+  type        = string
+  default     = "potti-production.s3.eu-west-par.io.cloud.ovh.net"
+}
+
 variable "cloudflare_lb_hostnames" {
   description = "Hostnames served through Cloudflare's proxy and load balancer (OVH LB first, app servers directly as fallback). Empty the list as break-glass when Cloudflare is down"
   type        = list(string)
