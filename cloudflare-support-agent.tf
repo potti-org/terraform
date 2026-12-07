@@ -66,12 +66,15 @@ resource "cloudflare_dns_record" "support_agent_wake" {
   comment = "Support agent wake tunnel (cloudflare-support-agent.tf)"
 }
 
+# Ten years: the provider has no auto-renewal, and an expired token silently turns every wake
+# into a 401 (the agent falls back to its 5-minute idle claim). Rotate with
+# client_secret_version, then update SUPPORT_AGENT_WAKE_ACCESS_CLIENT_SECRET in Potti.
 resource "cloudflare_zero_trust_access_service_token" "potti_support_agent_wake" {
   count = var.support_agent_wake_enabled ? 1 : 0
 
   account_id = var.cloudflare_account_id
   name       = "potti-support-agent-wake"
-  duration   = "8760h"
+  duration   = "87600h"
 }
 
 resource "cloudflare_zero_trust_access_policy" "support_agent_wake" {
